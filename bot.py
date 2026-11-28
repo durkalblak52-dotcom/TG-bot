@@ -1,4 +1,4 @@
-
+# -*- coding: utf-8 -*-
 import asyncio
 import logging
 import os
@@ -13,7 +13,6 @@ from aiogram.exceptions import TelegramConflictError
 # ================= НАСТРОЙКИ =================
 BUSINESS_BOT_TOKEN = os.getenv('BOT_TOKEN')  # Токен из Render
 MASTER_CHAT_ID = int(os.getenv('OWNER_ID'))  # Твой ID
-BUSINESS_OWNER_ID = int(os.getenv('OWNER_ID')) # ID владельца бизнес-аккаунта
 DB_PATH = "messages.db"
 # ============================================
 
@@ -21,7 +20,6 @@ logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     handlers=[
-        logging.FileHandler("bot.log"),
         logging.StreamHandler()
     ]
 )
@@ -52,12 +50,10 @@ async def init_db():
 async def handle_business_message(message: Message):
     """Обработчик всех Business-сообщений"""
     try:
-        # Данные отправителя
         sender = message.from_user
         sender_name = sender.full_name if sender else "Unknown"
         sender_id = sender.id if sender else 0
         
-        # Определяем тип медиа
         media_type = None
         file_id = None
         text = message.text or message.caption or ""
@@ -78,7 +74,6 @@ async def handle_business_message(message: Message):
             media_type = "document"
             file_id = message.document.file_id
 
-        # Сохраняем в базу
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute('''
                 INSERT INTO archived_messages 
@@ -96,21 +91,18 @@ async def handle_business_message(message: Message):
             ))
             await db.commit()
 
-        # Отправляем уведомление владельцу
-        notification = " f"📩 <b>Новое сообщениеst</b>\n"
-        notificationicker += f"👤 От: {sender_name}":
- (ID: {sender_id})\n"
-                           notification += f"💬 Чат: { await botmessage.send.chat.id}\n"
+        notification = f"<b>Новое сообщение</b>\n"
+        notification += f"👤 От: {sender_name} (ID: {sender_id})\n"
+        notification += f"💬 Чат: {message.chat.id}\n"
         
-        if_st message.ttl_seconds:
-            notificationicker += f"🔥 <b>Одноразов(ое сообщение</b> (TTL: {messageMA.ttl_seconds}с)\n"
+        if message.ttl_seconds:
+            notification += f"🔥 <b>Одноразовое сообщение</b> (TTL: {message.ttl_seconds}с)\n"
         
         if text:
             notification += f"📝 Текст: {text[:500]}\n"
 
         await bot.send_message(MASTER_CHAT_ID, notification)
 
-        # Пересылаем медиа (если есть)
         if file_id:
             try:
                 if media_type == "photo":
@@ -119,7 +111,8 @@ async def handle_business_message(message: Message):
                     await bot.send_video(MASTER_CHAT_ID, video=file_id, caption=f"🎥 от {sender_name}")
                 elif media_type == "voice":
                     await bot.send_voice(MASTER_CHAT_ID, voice=file_id, caption=f"🎤 от {sender_name}")
-                elif media_type ==STER_CHAT_ID, sticker=file_id)
+                elif media_type == "sticker":
+                    await bot.send_sticker(MASTER_CHAT_ID, sticker=file_id)
                 elif media_type == "document":
                     await bot.send_document(MASTER_CHAT_ID, document=file_id, caption=f"📁 от {sender_name}")
             except Exception as e:
@@ -135,11 +128,28 @@ async def handle_business_connection(connection):
     logger.info(f"Business connection: {connection.id}, user: {connection.user.id}")
     await bot.send_message(MASTER_CHAT_ID, f"✅ Бот подключен к аккаунту: {connection.user.full_name}")
 
+# --- Фейковый сервер для Render ---
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading
+
+class DummyHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"OK")
+    def log_message(self, format, *args):
+        pass
+
+def run_dummy_server():
+    port = int(os.environ.get("PORT", 8080))
+    server = HTTPServer(("0.0.0.0", port), DummyHandler)
+    server.serve_forever()
+
 async def main():
     await init_db()
+    threading.Thread(target=run_dummy_server, daemon=True).start()
     logger.info("Бот запущен...")
     
-    # Запускаем polling
     while True:
         try:
             await dp.start_polling(
@@ -147,7 +157,7 @@ async def main():
                 allowed_updates=["message", "business_connection", "business_message", "edited_business_message", "deleted_business_messages"]
             )
         except TelegramConflictError:
-            logger.warning("Конфликт: запущена другая копия бота. Ждем 5 секунд...")
+            logger.warning("Конфликт копий бота. Ждем 5 секунд...")
             await asyncio.sleep(5)
         except Exception as e:
             logger.error(f"Критическая ошибка: {e}")
