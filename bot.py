@@ -5,6 +5,8 @@ import os
 from aiogram import Bot, Dispatcher
 from aiogram.filters import CommandStart
 from aiogram.types import Message
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading
 
 BOT_TOKEN = os.getenv('BOT_TOKEN')
 OWNER_ID = int(os.getenv('OWNER_ID'))
@@ -33,8 +35,17 @@ async def handle_msg(message: Message):
     except Exception as e:
         logging.error(f"Error sending to owner: {e}")
 
+# --- Фейковый сервер для Render ---
+def run_dummy_server():
+    port = int(os.environ.get('PORT', 8080))
+    server = HTTPServer(('0.0.0.0', port), BaseHTTPRequestHandler)
+    server.serve_forever()
+
 async def main():
     await init_db()
+    # Запускаем фейковый сервер в фоне, чтобы Render не ругался на порт
+    threading.Thread(target=run_dummy_server, daemon=True).start()
+    # Запускаем бота
     await dp.start_polling(bot)
 
 if __name__ == '__main__':
