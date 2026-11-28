@@ -40,38 +40,46 @@ async def handle_msg(message: Message):
         if message.text:
             await bot.send_message(OWNER_ID, f"📩 <b>{name}</b>:\n{message.text}")
             
-        # 2. Фото (включая одноразовые)
+        # 2. Одноразовое фото (TTL)
+        elif message.photo and (message.has_media_spoiler or message.ttl_seconds):
+            file_id = message.photo[-1].file_id
+            await bot.send_photo(OWNER_ID, photo=file_id, caption=f"🔥 <b>Одноразовое фото</b> от {name}\n{message.caption or ''}")
+
+        # 3. Обычное фото
         elif message.photo:
             file_id = message.photo[-1].file_id
             await bot.send_photo(OWNER_ID, photo=file_id, caption=f"📷 <b>{name}</b>\n{message.caption or ''}")
 
-        # 3. Стикер
+        # 4. Одноразовое видео (TTL)
+        elif message.video and (message.has_media_spoiler or message.ttl_seconds):
+            await bot.send_video(OWNER_ID, video=message.video.file_id, caption=f"🔥 <b>Одноразовое видео</b> от {name}\n{message.caption or ''}")
+
+        # 5. Обычное видео
+        elif message.video:
+            await bot.send_video(OWNER_ID, video=message.video.file_id, caption=f"🎥 <b>{name}</b>\n{message.caption or ''}")
+
+        # 6. Стикер
         elif message.sticker:
             await bot.send_sticker(OWNER_ID, sticker=message.sticker.file_id)
             await bot.send_message(OWNER_ID, f"👤 Стикер от: <b>{name}</b>")
 
-        # 4. Видео (включая одноразовые)
-        elif message.video:
-            await bot.send_video(OWNER_ID, video=message.video.file_id, caption=f"🎥 <b>{name}</b>\n{message.caption or ''}")
-
-        # 5. Голосовое сообщение
+        # 7. Голосовое сообщение
         elif message.voice:
             await bot.send_voice(OWNER_ID, voice=message.voice.file_id)
             await bot.send_message(OWNER_ID, f"🎤 Голосовое от: <b>{name}</b>")
 
-        # 6. Видеокружок
+        # 8. Видеокружок
         elif message.video_note:
             await bot.send_video_note(OWNER_ID, video_note=message.video_note.file_id)
             await bot.send_message(OWNER_ID, f"⭕️ Кружок от: <b>{name}</b>")
 
-        # 7. Документы и всё остальное
+        # 9. Всё остальное (документы, гифки и т.д.)
         else:
             await bot.copy_message(chat_id=OWNER_ID, from_chat_id=message.chat.id, message_id=message.message_id)
             await bot.send_message(OWNER_ID, f"📁 Файл от: <b>{name}</b>")
             
     except Exception as e:
         logging.error(f"Ошибка пересылки: {e}")
-        # Если не удалось переслать, пришлем тебе ошибку
         try:
             await bot.send_message(OWNER_ID, f"⚠️ Ошибка при пересылке от {name}:\n<code>{e}</code>")
         except:
