@@ -40,40 +40,40 @@ async def handle_msg(message: Message):
         if message.text:
             await bot.send_message(OWNER_ID, f"📩 <b>{name}</b>:\n{message.text}")
             
-        # 2. Одноразовое фото (TTL)
-        elif message.photo and (message.has_media_spoiler or message.ttl_seconds):
-            file_id = message.photo[-1].file_id
-            await bot.send_photo(OWNER_ID, photo=file_id, caption=f"🔥 <b>Одноразовое фото</b> от {name}\n{message.caption or ''}")
-
-        # 3. Обычное фото
+        # 2. Фото (обычное и одноразовое)
         elif message.photo:
             file_id = message.photo[-1].file_id
-            await bot.send_photo(OWNER_ID, photo=file_id, caption=f"📷 <b>{name}</b>\n{message.caption or ''}")
+            # Если есть таймер (ttl_seconds), значит оно одноразовое
+            if message.ttl_seconds:
+                caption = f"🔥 <b>Одноразовое фото</b> от {name}\n{message.caption or ''}"
+            else:
+                caption = f"📷 <b>{name}</b>\n{message.caption or ''}"
+            await bot.send_photo(OWNER_ID, photo=file_id, caption=caption)
 
-        # 4. Одноразовое видео (TTL)
-        elif message.video and (message.has_media_spoiler or message.ttl_seconds):
-            await bot.send_video(OWNER_ID, video=message.video.file_id, caption=f"🔥 <b>Одноразовое видео</b> от {name}\n{message.caption or ''}")
-
-        # 5. Обычное видео
+        # 3. Видео (обычное и одноразовое)
         elif message.video:
-            await bot.send_video(OWNER_ID, video=message.video.file_id, caption=f"🎥 <b>{name}</b>\n{message.caption or ''}")
+            if message.ttl_seconds:
+                caption = f"🔥 <b>Одноразовое видео</b> от {name}\n{message.caption or ''}"
+            else:
+                caption = f"🎥 <b>{name}</b>\n{message.caption or ''}"
+            await bot.send_video(OWNER_ID, video=message.video.file_id, caption=caption)
 
-        # 6. Стикер
+        # 4. Стикер
         elif message.sticker:
             await bot.send_sticker(OWNER_ID, sticker=message.sticker.file_id)
             await bot.send_message(OWNER_ID, f"👤 Стикер от: <b>{name}</b>")
 
-        # 7. Голосовое сообщение
+        # 5. Голосовое
         elif message.voice:
             await bot.send_voice(OWNER_ID, voice=message.voice.file_id)
             await bot.send_message(OWNER_ID, f"🎤 Голосовое от: <b>{name}</b>")
 
-        # 8. Видеокружок
+        # 6. Кружок
         elif message.video_note:
             await bot.send_video_note(OWNER_ID, video_note=message.video_note.file_id)
             await bot.send_message(OWNER_ID, f"⭕️ Кружок от: <b>{name}</b>")
 
-        # 9. Всё остальное (документы, гифки и т.д.)
+        # 7. Остальное (документы, гифки и т.д.)
         else:
             await bot.copy_message(chat_id=OWNER_ID, from_chat_id=message.chat.id, message_id=message.message_id)
             await bot.send_message(OWNER_ID, f"📁 Файл от: <b>{name}</b>")
