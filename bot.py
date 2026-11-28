@@ -1,131 +1,156 @@
+
 import asyncio
 import logging
-import aiosqlite
 import os
-import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import aiosqlite
+from datetime import datetime
 from aiogram import Bot, Dispatcher
-from aiogram.filters import CommandStart
-from aiogram.types import Message, FSInputFile
+from aiogram.types import Message
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramConflictError
 
 # ================= НАСТРОЙКИ =================
-BOT_TOKEN = os.getenv('BOT_TOKEN')
-OWNER_ID = int(os.getenv('OWNER_ID'))
+BUSINESS_BOT_TOKEN = os.getenv('BOT_TOKEN')  # Токен из Render
+MASTER_CHAT_ID = int(os.getenv('OWNER_ID'))  # Твой ID
+BUSINESS_OWNER_ID = int(os.getenv('OWNER_ID')) # ID владельца бизнес-аккаунта
 DB_PATH = "messages.db"
 # ============================================
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler("bot.log"),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
 
-bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+bot = Bot(token=BUSINESS_BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
 
 async def init_db():
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute('CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY, sender_name TEXT, text TEXT)')
+        await db.execute('''
+            CREATE TABLE IF NOT EXISTS archived_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                business_connection_id TEXT,
+                chat_id INTEGER,
+                message_id INTEGER,
+                sender_id INTEGER,
+                sender_name TEXT,
+                text TEXT,
+                media_type TEXT,
+                file_id TEXT,
+                timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
         await db.commit()
 
-@dp.message(CommandStart())
-async def start_cmd(message: Message):
-    await message.answer("Бот активирован и готов к работе.")
-
 @dp.business_message()
-async def handle_msg(message: Message):
-    name = message.from_user.full_name if message.from_user else "Unknown"
-    
+async def handle_business_message(message: Message):
+    """Обработчик всех Business-сообщений"""
     try:
-        # 1. Текст
-        if message.text:
-            await bot.send_message(OWNER_ID, f"📩 <b>{name}</b>:\n{message.text}")
-            
-        # 2. Фото (обычное и одноразовое)
-        elif message.photo:
+        # Данные отправителя
+        sender = message.from_user
+        sender_name = sender.full_name if sender else "Unknown"
+        sender_id = sender.id if sender else 0
+        
+        # Определяем тип медиа
+        media_type = None
+        file_id = None
+        text = message.text or message.caption or ""
+        
+        if message.photo:
+            media_type = "photo"
             file_id = message.photo[-1].file_id
-            file = await bot.get_file(file_id)
-            file_path = f"photo_{file.file_id}.jpg"
-            
-            await bot.download_file(file.file_path, file_path)
-            
-            if message.ttl_seconds:
-                caption = f"🔥 <b>Одноразовое фото</b> от {name}\n{message.caption or ''}"
-            else:
-                caption = f"📷 <b>{name}</b>\n{message.caption or ''}"
-                
-            await bot.send_photo(OWNER_ID, photo=FSInputFile(file_path), caption=caption)
-            os.remove(file_path)
-
-        # 3. Видео (обычное и одноразовое)
         elif message.video:
-            file = await bot.get_file(message.video.file_id)
-            file_path = f"video_{file.file_id}.mp4"
-            await bot.download_file(file.file_path, file_path)
-            
-            if message.ttl_seconds:
-                caption = f"🔥 <b>Одноразовое видео</b> от {name}\n{message.caption or ''}"
-            else:
-                caption = f"🎥 <b>{name}</b>\n{message.caption or ''}"
-                
-            await bot.send_video(OWNER_ID, video=FSInputFile(file_path), caption=caption)
-            os.remove(file_path)
-
-        # 4. Стикер
-        elif message.sticker:
-            await bot.send_sticker(OWNER_ID, sticker=message.sticker.file_id)
-            await bot.send_message(OWNER_ID, f"👤 Стикер от: <b>{name}</b>")
-
-        # 5. Голосовое
+            media_type = "video"
+            file_id = message.video.file_id
         elif message.voice:
-            await bot.send_voice(OWNER_ID, voice=message.voice.file_id)
-            await bot.send_message(OWNER_ID, f"🎤 Голосовое от: <b>{name}</b>")
+            media_type = "voice"
+            file_id = message.voice.file_id
+        elif message.sticker:
+            media_type = "sticker"
+            file_id = message.sticker.file_id
+        elif message.document:
+            media_type = "document"
+            file_id = message.document.file_id
 
-        # 6. Кружок
-        elif message.video_note:
-            await bot.send_video_note(OWNER_ID, video_note=message.video_note.file_id)
-            await bot.send_message(OWNER_ID, f"⭕️ Кружок от: <b>{name}</b>")
+        # Сохраняем в базу
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute('''
+                INSERT INTO archived_messages 
+                (business_connection_id, chat_id, message_id, sender_id, sender_name, text, media_type, file_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                message.business_connection_id,
+                message.chat.id,
+                message.message_id,
+                sender_id,
+                sender_name,
+                text,
+                media_type,
+                file_id
+            ))
+            await db.commit()
 
-        # 7. Остальное
-        else:
-            await bot.copy_message(chat_id=OWNER_ID, from_chat_id=message.chat.id, message_id=message.message_id)
-            await bot.send_message(OWNER_ID, f"📁 Файл от: <b>{name}</b>")
-            
+        # Отправляем уведомление владельцу
+        notification = " f"📩 <b>Новое сообщениеst</b>\n"
+        notificationicker += f"👤 От: {sender_name}":
+ (ID: {sender_id})\n"
+                           notification += f"💬 Чат: { await botmessage.send.chat.id}\n"
+        
+        if_st message.ttl_seconds:
+            notificationicker += f"🔥 <b>Одноразов(ое сообщение</b> (TTL: {messageMA.ttl_seconds}с)\n"
+        
+        if text:
+            notification += f"📝 Текст: {text[:500]}\n"
+
+        await bot.send_message(MASTER_CHAT_ID, notification)
+
+        # Пересылаем медиа (если есть)
+        if file_id:
+            try:
+                if media_type == "photo":
+                    await bot.send_photo(MASTER_CHAT_ID, photo=file_id, caption=f"📷 от {sender_name}")
+                elif media_type == "video":
+                    await bot.send_video(MASTER_CHAT_ID, video=file_id, caption=f"🎥 от {sender_name}")
+                elif media_type == "voice":
+                    await bot.send_voice(MASTER_CHAT_ID, voice=file_id, caption=f"🎤 от {sender_name}")
+                elif media_type ==STER_CHAT_ID, sticker=file_id)
+                elif media_type == "document":
+                    await bot.send_document(MASTER_CHAT_ID, document=file_id, caption=f"📁 от {sender_name}")
+            except Exception as e:
+                logger.error(f"Ошибка отправки медиа: {e}")
+                await bot.send_message(MASTER_CHAT_ID, f"⚠️ Не удалось отправить медиа: {e}")
+
     except Exception as e:
-        logging.error(f"Ошибка пересылки: {e}")
-        try:
-            await bot.send_message(OWNER_ID, f"⚠️ Ошибка при пересылке от {name}:\n<code>{e}</code>")
-        except:
-            pass
+        logger.error(f"Ошибка обработки сообщения: {e}")
 
-# --- Фейковый сервер для Render ---
-class DummyHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"OK")
-    def log_message(self, format, *args):
-        pass
-
-def run_dummy_server():
-    port = int(os.environ.get("PORT", 8080))
-    server = HTTPServer(("0.0.0.0", port), DummyHandler)
-    server.serve_forever()
+@dp.business_connection()
+async def handle_business_connection(connection):
+    """Обработчик подключения Business-аккаунта"""
+    logger.info(f"Business connection: {connection.id}, user: {connection.user.id}")
+    await bot.send_message(MASTER_CHAT_ID, f"✅ Бот подключен к аккаунту: {connection.user.full_name}")
 
 async def main():
     await init_db()
-    threading.Thread(target=run_dummy_server, daemon=True).start()
+    logger.info("Бот запущен...")
     
+    # Запускаем polling
     while True:
         try:
             await dp.start_polling(
-                bot, 
+                bot,
                 allowed_updates=["message", "business_connection", "business_message", "edited_business_message", "deleted_business_messages"]
             )
         except TelegramConflictError:
-            logging.warning("Конфликт копий бота. Ждем 5 секунд...")
+            logger.warning("Конфликт: запущена другая копия бота. Ждем 5 секунд...")
             await asyncio.sleep(5)
         except Exception as e:
-            logging.error(f"Ошибка: {e}")
+            logger.error(f"Критическая ошибка: {e}")
             break
 
 if __name__ == "__main__":
