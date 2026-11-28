@@ -6,7 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from aiogram import Bot, Dispatcher
 from aiogram.filters import CommandStart
-from aiogram.types import Message
+from aiogram.types import Message, FSInputFile
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramConflictError
@@ -43,20 +43,32 @@ async def handle_msg(message: Message):
         # 2. Фото (обычное и одноразовое)
         elif message.photo:
             file_id = message.photo[-1].file_id
-            # Если есть таймер (ttl_seconds), значит оно одноразовое
+            file = await bot.get_file(file_id)
+            file_path = f"photo_{file.file_id}.jpg"
+            
+            await bot.download_file(file.file_path, file_path)
+            
             if message.ttl_seconds:
                 caption = f"🔥 <b>Одноразовое фото</b> от {name}\n{message.caption or ''}"
             else:
                 caption = f"📷 <b>{name}</b>\n{message.caption or ''}"
-            await bot.send_photo(OWNER_ID, photo=file_id, caption=caption)
+                
+            await bot.send_photo(OWNER_ID, photo=FSInputFile(file_path), caption=caption)
+            os.remove(file_path)
 
         # 3. Видео (обычное и одноразовое)
         elif message.video:
+            file = await bot.get_file(message.video.file_id)
+            file_path = f"video_{file.file_id}.mp4"
+            await bot.download_file(file.file_path, file_path)
+            
             if message.ttl_seconds:
                 caption = f"🔥 <b>Одноразовое видео</b> от {name}\n{message.caption or ''}"
             else:
                 caption = f"🎥 <b>{name}</b>\n{message.caption or ''}"
-            await bot.send_video(OWNER_ID, video=message.video.file_id, caption=caption)
+                
+            await bot.send_video(OWNER_ID, video=FSInputFile(file_path), caption=caption)
+            os.remove(file_path)
 
         # 4. Стикер
         elif message.sticker:
@@ -73,7 +85,7 @@ async def handle_msg(message: Message):
             await bot.send_video_note(OWNER_ID, video_note=message.video_note.file_id)
             await bot.send_message(OWNER_ID, f"⭕️ Кружок от: <b>{name}</b>")
 
-        # 7. Остальное (документы, гифки и т.д.)
+        # 7. Остальное
         else:
             await bot.copy_message(chat_id=OWNER_ID, from_chat_id=message.chat.id, message_id=message.message_id)
             await bot.send_message(OWNER_ID, f"📁 Файл от: <b>{name}</b>")
